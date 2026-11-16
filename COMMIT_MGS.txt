@@ -1,0 +1,42 @@
+feat: batch mode with retries, deferral, proxy budget and R2 mirror
+
+Run a list / file / Google Takeout playlist directory of YouTube videos
+through the single-video core: one throttled, retried, resumable job per
+video. Single-video mode now uses the same pipeline.
+
+Input and pacing
+- --input accepts a directory of "<playlist>-videos.csv" (+ playlists.csv),
+  a CSV/text file or an inline comma-separated list; videos are de-duplicated
+  across playlists and keep every playlist membership as metadata
+- global rate limiter (--delay/--jitter) on YouTube requests; Claude calls and
+  uploads run in parallel (--workers); --max-new paces a large backlog
+- Webshare rotating proxy for transcripts only, with per-request byte metering
+  and a monthly --proxy-budget-mb stop; --proxy-mode always|fallback|never
+- metadata from the YouTube Data API (50 IDs/call, YOUTUBE_API_KEY) with a
+  strict yt-dlp fallback; one YouTubeTranscriptApi per thread (the library is
+  not thread-safe)
+
+Failure handling
+- permanent failures (no captions, no English track, private, too short, model
+  SKIP) are deferred, not failed; transient ones are retried with backoff on a
+  fresh IP; fatal ones (bad keys, credits, R2 credentials, budget) abort the run
+- circuit breaker on repeated IP blocks, failure-streak abort, and parking of
+  videos that fail in 3 runs; an append-only ledger makes runs resumable
+- a job is "done" only after transcript + analysis + local write + verified R2
+  upload; a failed summary no longer produces a transcript-only upload
+
+Output
+- local mirror of the R2 layout under --out-root; <ID>_<Name>.meta.json sidecar
+  (schema_version 1: playlists, language, topics, thesis) and YAML front matter
+- state/: ledger, deferred.jsonl/csv (re-feedable), index.jsonl, per-run
+  summary.json/csv + failed.csv, proxy usage
+- one Haiku call per video returns summary + name + category + language
+- new: Spirituality category, --retry-failed, --retry-deferred, --force, --dry-run
+
+Behaviour changes: single-video reports now land in the mirror (--output makes
+a copy); process_single_video and fetch_video_metadata are removed; channel
+mode also mirrors locally. Adds requests to requirements.txt, an offline pytest
+suite (tests/) and README sections for decisions, deferred work and pending tasks.
+
+Co-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01Xq6GQJ2WgLWbudjvqRsRDV

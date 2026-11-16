@@ -5,3 +5,4 @@ anthropic>=1.8.0
 tqdm>=4.70.1
 python-dotenv>=1.2.4
 boto3>=1.43.123
+requests>=2.32.0
