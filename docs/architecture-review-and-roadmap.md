@@ -483,11 +483,12 @@ flowchart LR
     P0B["P0-B: Modularize tubelens + Sidecar v2 Schema + Usage Telemetry"]
   end
 
-  subgraph W1["Wave 1 — Core Platforms (Run 4 IN PARALLEL!)"]
+  subgraph W1["Wave 1 — Core Platforms (Run 5 IN PARALLEL!)"]
     P1A["P1-A: R2 Catalog Builder + Sync State to R2"]
     P1B["P1-B: R2 Report Reader UI + CF Access Auth"]
     P1C["P1-C: Scheduled Inbox Playlist Poller (GH Actions)"]
     P1D["P1-D: Tier 1 Static Search + Related Videos"]
+    P1E["P1-E: Multi-Provider LLMs (Cloud + Local 24GB VRAM)"]
   end
 
   subgraph W2["Wave 2 — Ingestion & Semantic AI (Run 3–4 IN PARALLEL!)"]
@@ -507,6 +508,7 @@ flowchart LR
   P0A --> P0B
   P0B --> P1A
   P0B --> P1C
+  P0B --> P1E
   P0B --> P2C
   P1A --> P1B
   P1A --> P1D
@@ -527,7 +529,7 @@ flowchart LR
 | Wave | Run Simultaneously | Est. Wall Time | Merge Risk |
 | --- | --- | --- | --- |
 | **Wave 0** | **P0-A** (alone, 30 min) → **P0-B** (alone, 2–3 hrs) | ~1 session | None (establishes contracts for all waves!) |
-| **Wave 1** | **P1-A** + **P1-B** (against mock `catalog.json`!) + **P1-C** + **P1-D** | 1–2 parallel sessions | **Zero** (`src/tubelens/`, `web/`, `.github/workflows/`, `src/tubelens/index/`) |
+| **Wave 1** | **P1-A** + **P1-B** (against mock `catalog.json`!) + **P1-C** + **P1-D** + **P1-E** | 1–2 parallel sessions | **Zero** (`src/tubelens/`, `web/`, `.github/workflows/`, `src/tubelens/index/`, `src/tubelens/llm/`) |
 | **Wave 2** | **P2-A** + **P2-B** + **P2-C** + **P2-D** | 2 parallel sessions | **Low** (separate routes/modules; coordinate `web/src/app/` routes) |
 | **Wave 3** | **P3-A** + **P3-B** + **P3-C** + **P3-D** | 2 parallel sessions | **Zero** (separate packages/folders: `graph/`, `mcp/`, `extension/`, `exports/`) |
 
@@ -563,7 +565,7 @@ Refactor tubelens.py (2,686 lines) into a clean `src/tubelens/` package while ke
 Read docs/architecture-review-and-roadmap.md Sections 2–3 and tests/test_batch.py.
 
 Tasks:
-1. Split into: config.py (no mutable module globals), models.py, errors.py, llm/{client,prompts,schemas}.py, youtube/{metadata,transcripts,playlists}.py, pipeline/{throttle,runner,channel}.py, storage/{base,local,r2,ledger}.py, cli.py.
+1. Split into: config.py (no mutable module globals), models.py, errors.py, llm/{client,providers,prompts,schemas}.py (define a pluggable `LLMProvider` protocol so P1-E can drop in non-Anthropic & local backends cleanly), youtube/{metadata,transcripts,playlists}.py, pipeline/{throttle,runner,channel}.py, storage/{base,local,r2,ledger}.py, cli.py.
 2. Unify transcript/analysis cache under `.channel_cache/videos/<video_id>.*` for ALL modes (channel, single, batch).
 3. Add Anthropic `resp.usage` telemetry (input_tokens, output_tokens, cache_read_tokens, cache_creation_input_tokens, est_cost_usd) saved per item in ledger/sidecar and aggregated in runs/<id>/summary.json.
 4. Make `thinking` configurable via `--thinking` (default: off/minimal for map calls to test cost/quality) and add `--batch-api` stub/flag design note.
@@ -626,6 +628,28 @@ Tasks:
 2. Emit a lightweight search index (`_system/search/corpus.json` or sharded BM25 index) including key claims/models/topics (not full noisy transcripts) for instant browser search.
 3. Add CLI command `tubelens index related` + wire optional upload to R2.
 4. Add unit tests verifying self-exclusion, deterministic tie-breaking, shared-reason labels, and speed on a synthetic 5,000-video benchmark (<5 seconds).
+```
+
+#### **Prompt P1-E — Multi-Provider LLM Backend (Cloud APIs & Local 24GB VRAM Open-Weights)**
+*(Dependencies: P0-B `LLMProvider` protocol · Runs in parallel with P1-A, P1-B, P1-C, P1-D · Branch: `feat/multi-provider-llm`)*
+```text
+Extend `src/tubelens/llm/` with pluggable non-Anthropic LLM providers so users can run map/analyze/detailed/reduce steps on commercial APIs OR local open-weights models.
+
+Tasks:
+1. Implement a shared OpenAI-compatible chat-completions adapter (covers OpenAI/ChatGPT, xAI/Grok, Google Gemini OpenAI endpoint, DeepSeek API, Qwen/DashScope API, and local Ollama / vLLM / llama.cpp servers) alongside the existing Anthropic adapter.
+2. Add CLI flags and `.env` configuration (keep Anthropic as the backward-compatible default):
+   - `--provider {anthropic,openai,xai,gemini,deepseek,qwen,ollama,openai-compat}` (and `LLM_PROVIDER`)
+   - `--map-model` / `--reduce-model` accepting arbitrary model IDs (keep `sonnet`/`opus` aliases for Anthropic)
+   - `--base-url` / `LLM_BASE_URL` for self-hosted endpoints (e.g. `http://localhost:11434/v1`)
+   - Per-provider API keys: `OPENAI_API_KEY`, `XAI_API_KEY`, `GEMINI_API_KEY`, `DEEPSEEK_API_KEY`, `DASHSCOPE_API_KEY` (Qwen), optional `LLM_API_KEY`
+   - Optional AGY/Gemini CLI bridge note/adapter if invoking via a local Antigravity/Gemini wrapper instead of direct API key.
+3. Document & validate open-weights local model presets sized strictly to fit within 24 GB VRAM (RTX 5090 Laptop GPU has 24 GB GDDR7; desktop RTX 5090 has 32 GB GDDR7 — keep default presets within 24 GB so they fit both with room for KV cache):
+   - Recommended `Q4_K_M` presets (~18–21 GB weights, leaving ~3–6 GB for KV cache at long transcript context; suggest `OLLAMA_KV_CACHE_TYPE=q8_0` when exceeding 32K context):
+     * Qwen: `qwen3.5:27b` (general/structured output), `qwen3-coder:30b` (MoE, ~3B active, fast), `qwen2.5:32b` (dense fallback)
+     * DeepSeek: `deepseek-r1:32b` (DeepSeek-R1-Distill-Qwen-32B, reasoning — strip `<think>...</think>` blocks before parsing!), `deepseek-r1:14b` (lighter, generous context headroom)
+   - Add a `ctx_window` / token-aware truncation override per provider/preset so 24 GB local runs never spill to system RAM on 120K-char podcasts.
+4. Normalize structured-output handling (native `json_schema` where supported, JSON-mode + validation fallback for local/Ollama models, `<think>` tag stripping for reasoning models) and unify `usage` telemetry (prompt/completion/cached tokens + per-provider pricing table, `$0.00` for local).
+5. Update `.env.example`, README, and add offline unit tests with mocked HTTP responses for every provider adapter, `<think>` stripping, structured-output fallback, and error classification (401/403 fatal vs 429/5xx transient).
 ```
 
 #### **Prompt P2-A — Ingestion Console UI (`/ingest`) + Job Queue**
@@ -781,6 +805,7 @@ Extend tubelens with:
 | **P1-B** R2 Reader UI + Auth | Large | 25–45 | 1.5M–3.5M | **$4.00–$10.00** | UI + Worker API + CSP |
 | **P1-C** Inbox Poller + CI | Small–Med | 10–20 | 0.3M–0.8M | **$0.80–$2.50** | Straightforward YAML + CLI |
 | **P1-D** Tier 1 Search & Related | Small–Med | 10–18 | 0.3M–0.8M | **$0.80–$2.50** | Pure Python + tests |
+| **P1-E** Multi-Provider LLMs | Medium | 15–25 | 0.6M–1.5M | **$1.50–$4.00** | Enables $0 local 24GB VRAM runs |
 | **P2-A** Ingestion UI + Queue | Large | 25–45 | 1.5M–3.5M | **$4.00–$10.00** | D1 + dry-run + PWA |
 | **P2-B** Tier 2 Semantic RAG | Medium–Lg | 20–35 | 1.0M–2.5M | **$2.50–$7.00** | Dual R2/Vectorize |
 | **P2-C** Multilingual Spike | Medium | 15–25 | 0.6M–1.5M | **$1.50–$4.00** | Benchmark + adapters |
@@ -789,7 +814,7 @@ Extend tubelens with:
 | **P3-B** MCP Server | Small–Med | 10–20 | 0.4M–1.0M | **$1.00–$3.00** | Fast high-wow build |
 | **P3-C** Browser Extension MV3 | Medium | 15–30 | 0.7M–1.8M | **$2.00–$5.00** | Content script + CORS |
 | **P3-D** Playlist Synth + Exports | Small–Med | 12–22 | 0.4M–1.0M | **$1.00–$3.00** | High daily utility |
-| **TOTAL (All 14 Prompts)** | — | — | — | **~$30–$78** *(or $0 extra on subscription plan!)* | Execute Wave 0–1 first (~$12–$30) |
+| **TOTAL (All 15 Prompts)** | — | — | — | **~$32–$82** *(or $0 extra on subscription plan!)* | Execute Wave 0–1 first (~$14–$34) |
 
 *\*API-equivalent estimate; actual cost depends on subscription quota vs pay-per-token and model tier (Sonnet-class cuts cost ~2× vs Opus-class for smaller P1-C/P1-D/P3-B prompts).*
 
