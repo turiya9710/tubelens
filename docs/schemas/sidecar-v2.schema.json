@@ -1,0 +1,265 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://tubelens.local/schemas/sidecar-v2.schema.json",
+  "title": "tubelens Sidecar v2",
+  "description": "Per-video sidecar metadata contract (<ID>_<Name>.meta.json) stored next to each Markdown report locally and in Cloudflare R2.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "kind",
+    "video_id",
+    "url",
+    "title",
+    "channel",
+    "channel_id",
+    "channel_title",
+    "upload_date",
+    "published_at",
+    "duration_seconds",
+    "is_short",
+    "language",
+    "audio_language",
+    "transcript_language",
+    "transcript_kind",
+    "transcript_chars",
+    "transcript_original_chars",
+    "transcript_truncated",
+    "category",
+    "friendly_name",
+    "thesis",
+    "topics",
+    "entities",
+    "frameworks",
+    "claims",
+    "playlists",
+    "r2_key",
+    "r2_meta_key",
+    "previous_r2_keys",
+    "models",
+    "prompt_version",
+    "visibility",
+    "usage",
+    "generated_at"
+  ],
+  "properties": {
+    "schema_version": {
+      "type": "integer",
+      "const": 2
+    },
+    "kind": {
+      "type": "string",
+      "enum": ["video", "short", "live", "channel_synthesis"]
+    },
+    "video_id": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9_-]{11}$"
+    },
+    "url": {
+      "type": "string",
+      "format": "uri"
+    },
+    "title": {
+      "type": "string"
+    },
+    "channel": {
+      "type": "string"
+    },
+    "channel_id": {
+      "type": "string"
+    },
+    "channel_title": {
+      "type": "string"
+    },
+    "upload_date": {
+      "type": "string",
+      "description": "YYYYMMDD or empty string when unavailable."
+    },
+    "published_at": {
+      "type": "string",
+      "description": "ISO-8601 UTC timestamp or empty string when unavailable."
+    },
+    "duration_seconds": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "is_short": {
+      "type": "boolean"
+    },
+    "language": {
+      "type": "string",
+      "description": "ISO 639-1 language code detected for the transcript."
+    },
+    "audio_language": {
+      "type": "string"
+    },
+    "transcript_language": {
+      "type": "string"
+    },
+    "transcript_kind": {
+      "type": "string",
+      "enum": ["manual", "auto", ""]
+    },
+    "transcript_chars": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "transcript_original_chars": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "transcript_truncated": {
+      "type": "boolean"
+    },
+    "category": {
+      "type": "string",
+      "enum": [
+        "Technology",
+        "Science",
+        "Health",
+        "Finance",
+        "Business",
+        "SelfImprovement",
+        "Spirituality",
+        "Education",
+        "NewsAndPolitics",
+        "HistoryAndCulture",
+        "Entertainment",
+        "Lifestyle",
+        "Uncategorized"
+      ]
+    },
+    "friendly_name": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 60
+    },
+    "thesis": {
+      "type": "string"
+    },
+    "topics": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "entities": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/entity"
+      }
+    },
+    "frameworks": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "claims": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/claim"
+      }
+    },
+    "playlists": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/playlistMembership"
+      }
+    },
+    "r2_key": {
+      "type": "string",
+      "minLength": 1
+    },
+    "r2_meta_key": {
+      "type": "string",
+      "minLength": 1
+    },
+    "previous_r2_keys": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "models": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["summary", "detailed"],
+      "properties": {
+        "summary": { "type": "string" },
+        "detailed": { "type": "string" }
+      }
+    },
+    "prompt_version": {
+      "type": "string"
+    },
+    "visibility": {
+      "type": "string",
+      "enum": ["private", "public_summary"]
+    },
+    "usage": {
+      "$ref": "#/$defs/usage"
+    },
+    "generated_at": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "source_schema_version": {
+      "type": "integer",
+      "description": "Optional field set by normalize_sidecar() when upgrading a v1 sidecar in memory."
+    }
+  },
+  "$defs": {
+    "entity": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name", "type"],
+      "properties": {
+        "name": { "type": "string", "minLength": 1 },
+        "type": {
+          "type": "string",
+          "enum": ["person", "book", "paper", "company", "tool", "concept", "protocol", "org"]
+        }
+      }
+    },
+    "claim": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["text", "verifiable"],
+      "properties": {
+        "text": { "type": "string", "minLength": 1 },
+        "verifiable": { "type": "boolean" },
+        "timestamp_hint": { "type": "string" }
+      }
+    },
+    "playlistMembership": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name"],
+      "properties": {
+        "name": { "type": "string" },
+        "id": { "type": "string" },
+        "visibility": { "type": "string" },
+        "added_at": { "type": "string" }
+      }
+    },
+    "usage": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "input_tokens",
+        "output_tokens",
+        "cache_read_tokens",
+        "cache_creation_input_tokens",
+        "est_cost_usd"
+      ],
+      "properties": {
+        "input_tokens": { "type": "integer", "minimum": 0 },
+        "output_tokens": { "type": "integer", "minimum": 0 },
+        "cache_read_tokens": { "type": "integer", "minimum": 0 },
+        "cache_creation_input_tokens": { "type": "integer", "minimum": 0 },
+        "est_cost_usd": { "type": "number", "minimum": 0 }
+      }
+    }
+  }
+}

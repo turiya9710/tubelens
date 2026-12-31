@@ -1,0 +1,144 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://tubelens.local/schemas/catalog.schema.json",
+  "title": "tubelens Catalog",
+  "description": "Compact corpus manifest (_system/catalog.json) served from Cloudflare R2 to power client-side search, Reader UI, RAG, and MCP servers without full transcripts.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "generated_at",
+    "count",
+    "items"
+  ],
+  "properties": {
+    "schema_version": {
+      "type": "integer",
+      "const": 2
+    },
+    "generated_at": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "count": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "facets_key": {
+      "type": "string",
+      "description": "Optional R2 key for precomputed facets (e.g. _system/facets.json)."
+    },
+    "items": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/catalogItem"
+      }
+    }
+  },
+  "$defs": {
+    "catalogItem": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "video_id",
+        "title",
+        "channel",
+        "category",
+        "url",
+        "upload_date",
+        "published_at",
+        "duration_seconds",
+        "is_short",
+        "language",
+        "transcript_kind",
+        "thesis",
+        "topics",
+        "playlists",
+        "r2_key",
+        "r2_meta_key",
+        "has_detailed",
+        "visibility",
+        "generated_at"
+      ],
+      "properties": {
+        "video_id": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9_-]{11}$"
+        },
+        "title": { "type": "string" },
+        "channel": { "type": "string" },
+        "channel_id": { "type": "string" },
+        "channel_title": { "type": "string" },
+        "category": {
+          "type": "string",
+          "enum": [
+            "Technology",
+            "Science",
+            "Health",
+            "Finance",
+            "Business",
+            "SelfImprovement",
+            "Spirituality",
+            "Education",
+            "NewsAndPolitics",
+            "HistoryAndCulture",
+            "Entertainment",
+            "Lifestyle",
+            "Uncategorized"
+          ]
+        },
+        "friendly_name": { "type": "string" },
+        "url": { "type": "string", "format": "uri" },
+        "upload_date": { "type": "string" },
+        "published_at": { "type": "string" },
+        "duration_seconds": { "type": "integer", "minimum": 0 },
+        "is_short": { "type": "boolean" },
+        "language": { "type": "string" },
+        "transcript_kind": {
+          "type": "string",
+          "enum": ["manual", "auto", ""]
+        },
+        "transcript_chars": { "type": "integer", "minimum": 0 },
+        "transcript_truncated": { "type": "boolean" },
+        "thesis": { "type": "string" },
+        "topics": {
+          "type": "array",
+          "items": { "type": "string" }
+        },
+        "frameworks": {
+          "type": "array",
+          "items": { "type": "string" }
+        },
+        "entities": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["name", "type"],
+            "properties": {
+              "name": { "type": "string" },
+              "type": {
+                "type": "string",
+                "enum": ["person", "book", "paper", "company", "tool", "concept", "protocol", "org"]
+              }
+            }
+          }
+        },
+        "playlists": {
+          "type": "array",
+          "items": { "type": "string" },
+          "description": "Playlist names containing this video."
+        },
+        "r2_key": { "type": "string", "minLength": 1 },
+        "r2_meta_key": { "type": "string", "minLength": 1 },
+        "has_detailed": { "type": "boolean" },
+        "visibility": {
+          "type": "string",
+          "enum": ["private", "public_summary"]
+        },
+        "est_cost_usd": { "type": "number", "minimum": 0 },
+        "generated_at": { "type": "string", "format": "date-time" }
+      }
+    }
+  }
+}
