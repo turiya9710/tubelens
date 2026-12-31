@@ -111,7 +111,13 @@ def test_happy_path_mirror_sidecar_r2_and_resume(env):
     md = (env.tmp / "output" / key).read_text()
     assert md.startswith("---\nvideo_id: \"vid00000001\"") and "## Summary" in md and "## Transcript" in md
     meta = json.loads((env.tmp / "output" / key.replace(".md", ".meta.json")).read_text())
-    assert meta["schema_version"] == 1 and meta["channel"] == "chanhandle" and meta["duration_seconds"] == 605
+    assert meta["schema_version"] == 2 and meta["channel"] == "chanhandle" and meta["duration_seconds"] == 605
+    assert meta["visibility"] == "private" and meta["prompt_version"].startswith("v2-")
+    assert isinstance(meta["entities"], list) and isinstance(meta["frameworks"], list) and isinstance(meta["claims"], list)
+    assert meta["transcript_truncated"] is False and meta["transcript_original_chars"] == meta["transcript_chars"]
+    assert meta["previous_r2_keys"] == [] and set(meta["usage"]) == {
+        "input_tokens", "output_tokens", "cache_read_tokens", "cache_creation_input_tokens", "est_cost_usd"
+    }
     assert meta["topics"] == ["sleep", "health", "recovery"] and meta["thesis"] == "Sleep drives recovery."
     assert meta["transcript_kind"] == "manual" and meta["r2_key"] == key
     # local tree == R2 tree, byte for byte
