@@ -202,7 +202,7 @@ R2_FOLDER=tubelens
 # R2_ENDPOINT_URL=...   # optional override (e.g. EU-jurisdiction buckets)
 ```
 
-Create the access key as an R2 API token with Object Read & Write on the bucket. `R2_FOLDER` is the key prefix (leave it empty for the bucket root). If `R2_BUCKET` is unset, nothing is uploaded; if it is set but a credential is missing, `tubelens` says which one and skips the upload.
+Create the access key as an R2 API token with Object Read & Write on the bucket. `R2_FOLDER` is the key prefix (default example: `tubelens`; leave it empty for the bucket root). If `R2_BUCKET` is unset, nothing is uploaded; if it is set but a credential is missing, `tubelens` says which one and skips the upload.
 
 Files land at `<R2_FOLDER>/<Category>/<ChannelName>/<YouTubeID>_<PascalCaseName>.md`, e.g. `tubelens/Health/hubermanlab/UCxxxxxxxxxxxx_SleepAndCircadianBiology.md`:
 

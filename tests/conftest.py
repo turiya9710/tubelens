@@ -135,6 +135,7 @@ class Env:
 @pytest.fixture
 def env(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(tubelens, "load_dotenv", lambda *a, **kw: False)  # isolate tests from repo .env
     for k in ("WEBSHARE_PROXY_USERNAME", "WEBSHARE_PROXY_PASSWORD"):
         monkeypatch.delenv(k, raising=False)
     for k, v in {"ANTHROPIC_API_KEY": "x", "YOUTUBE_API_KEY": "k", "R2_BUCKET": "bkt", "R2_ACCESS_KEY_ID": "a",

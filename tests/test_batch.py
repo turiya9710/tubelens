@@ -490,3 +490,135 @@ def test_real_transcript_list_objects_classify_correctly(env, monkeypatch):
     assert env.run("--input", str(env.tmp / "p")) == 0
     rec = env.ledger()["vid00000001"]
     assert rec["reason"] == "no_english_track" and [t["language_code"] for t in rec["detail"]["tracks"]] == ["te", "hi"]
+
+
+# ---------- regression tests for bug fixes ----------
+
+def test_r2_fatal_codes_abort_on_auth_and_account_errors(monkeypatch):
+    for code in ("Unauthorized", "ExpiredToken", "InvalidToken", "AccountProblem"):
+        assert code in tubelens._R2_FATAL_CODES
+
+        class FailingS3:
+            def put_object(self, **kw):
+                raise S3Error(code)
+
+        monkeypatch.setattr(tubelens, "_r2_client", lambda cfg, _s=FailingS3(): _s)
+        try:
+            tubelens.r2_put({"BUCKET": "bkt"}, "k.md", b"hi", "text/markdown")
+        except tubelens.RunAbort as exc:
+            assert exc.reason == "r2_auth" and code in str(exc)
+        else:
+            raise AssertionError(f"Expected RunAbort for R2 error code {code}")
+
+
+def test_extract_topics_inline_and_multiline_bullets():
+    assert tubelens._extract_topics("TOPICS: sleep, health, recovery") == ["sleep", "health", "recovery"]
+    assert tubelens._extract_topics("**TOPICS:** #sleep; health | recovery") == ["sleep", "health", "recovery"]
+
+    real_failure = (
+        "THESIS: Viral food trends reshape global commodity markets.\n"
+        "CLAIMS:\n"
+        "- Pistachio prices spiked.\n"
+        "MODELS: Supply shocks\n"
+        "TOPICS:\n"
+        "- Viral food trends\n"
+        "- Cocoa and pistachio supply\n"
+    )
+    assert tubelens._extract_topics(real_failure) == ["Viral food trends", "Cocoa and pistachio supply"]
+
+    bold_bullets = (
+        "THESIS: t\n"
+        "**TOPICS:**\n"
+        "* **Topic One**\n"
+        "• Topic Two, with comma\n"
+        "1. Topic Three\n"
+        "MODELS: stops before next header\n"
+    )
+    assert tubelens._extract_topics(bold_bullets) == ["Topic One", "Topic Two, with comma", "Topic Three"]
+    assert tubelens._extract_topics("THESIS: no topics here") == []
+
+
+def test_ytdlp_metadata_published_at_and_short_threshold(monkeypatch):
+    class FakeYDL:
+        def __init__(self, opts):
+            self.opts = opts
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *a):
+            return False
+
+        def extract_info(self, url, download=False):
+            return fake_info
+
+    monkeypatch.setattr(tubelens.yt_dlp, "YoutubeDL", FakeYDL)
+
+    # Fallback ISO-8601 published_at from upload_date; 120s is now a Short (<= 180s)
+    fake_info = {"title": "Short 120s", "upload_date": "20240304", "duration": 120, "uploader_id": "@chan"}
+    v = tubelens._ytdlp_metadata("vid00000001")
+    assert v.published_at == "2024-03-04T00:00:00Z" and v.is_short is True and v.channel == "chan"
+
+    # Boundary: 180s -> Short, 181s -> not Short
+    fake_info = {"title": "Exact 180", "upload_date": "20240304", "duration": 180}
+    assert tubelens._ytdlp_metadata("vid00000002").is_short is True
+    fake_info = {"title": "Over 180", "upload_date": "20240304", "duration": 181}
+    assert tubelens._ytdlp_metadata("vid00000003").is_short is False
+
+    # Prefers Unix timestamp when present
+    fake_info = {"title": "With TS", "upload_date": "20240304", "timestamp": 1709521445, "duration": 600}
+    v = tubelens._ytdlp_metadata("vid00000004")
+    assert v.published_at == "2024-03-04T03:04:05Z" and v.is_short is False
+
+    # Invalid/missing upload_date without timestamp -> ""
+    fake_info = {"title": "No Date", "upload_date": "bad", "duration": 0}
+    assert tubelens._ytdlp_metadata("vid00000005").published_at == ""
+
+    # /shorts/ URL hint still forces is_short=True even for duration > 180s
+    fake_info = {"title": "Long Hint", "upload_date": "20240304", "duration": 240}
+    ctx = tubelens.RunCtx(
+        run_id="r", client=None, limiter=tubelens.RateLimiter(0, 0), breaker=tubelens.CircuitBreaker(),
+        ledger=None, max_attempts=1, detailed=False, detailed_model="", meta={}, api_missing=set(),
+        ytdlp_proxy="", refresh_errors=False, r2=None,
+    )
+    v = tubelens.stage_meta(ctx, tubelens.Job("vid00000006", is_short_hint=True), tubelens.JobResult("vid00000006"))
+    assert v.is_short is True and v.published_at == "2024-03-04T00:00:00Z"
+
+
+def test_csv_formula_injection_sanitized_and_id_round_trips(tmp_path, monkeypatch):
+    for prefix in ("=", "+", "-", "@", "\t", "\r"):
+        assert tubelens._csv_safe(f"{prefix}payload") == f"'{prefix}payload"
+    assert tubelens._csv_safe("plain text") == "plain text"
+    assert tubelens._csv_safe(42) == 42
+
+    monkeypatch.setattr(tubelens, "STATE_DIR", tmp_path)
+    led = tubelens.Ledger(tmp_path)
+    led.record("-abc1234567", {
+        "status": "deferred", "reason": "no_captions", "title": "=HYPERLINK(\"http://evil\")",
+        "channel": "@chan", "duration": 30, "error": "+err", "playlists": [{"name": "\tPL"}],
+        "run_id": "r1", "url": "\rhttps://example.com",
+    })
+    assert tubelens.write_deferred_files(led) == 1
+    d_rows = list(csv.DictReader((tmp_path / "deferred.csv").open(newline="", encoding="utf-8")))
+    assert d_rows[0]["Video ID"] == "'-abc1234567"
+    assert d_rows[0]["Title"] == "'=HYPERLINK(\"http://evil\")"
+    assert d_rows[0]["Channel"] == "'@chan"
+    assert d_rows[0]["Error"] == "'+err"
+    assert d_rows[0]["Playlists"] == "'\tPL"
+    assert d_rows[0]["URL"] == "'\rhttps://example.com"
+
+    run_dir = tmp_path / "runs" / "r1"
+    results = [tubelens.JobResult(
+        video_id="-abc1234567", status="failed", stage="transcript", reason="x",
+        title="=1+1", channel="-ch", error="@boom", playlists=[{"name": "+PL"}], url="https://youtu.be/-abc1234567",
+    )]
+    tubelens.write_run_artifacts(run_dir, {"run_id": "r1"}, results)
+    s_rows = list(csv.DictReader((run_dir / "summary.csv").open(newline="", encoding="utf-8")))
+    f_rows = list(csv.DictReader((run_dir / "failed.csv").open(newline="", encoding="utf-8")))
+    assert s_rows[0]["video_id"] == "'-abc1234567" and s_rows[0]["title"] == "'=1+1"
+    assert s_rows[0]["channel"] == "'-ch" and s_rows[0]["playlists"] == "'+PL" and s_rows[0]["error"] == "'@boom"
+    assert f_rows[0]["Video ID"] == "'-abc1234567" and f_rows[0]["Playlists"] == "'+PL" and f_rows[0]["Error"] == "'@boom"
+
+    # Re-feeding sanitized failed.csv recovers the original leading-dash video ID
+    jobs, bad = tubelens.read_inputs(str(run_dir / "failed.csv"))
+    assert list(jobs) == ["-abc1234567"] and bad == []

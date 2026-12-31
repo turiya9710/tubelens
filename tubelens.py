@@ -1079,7 +1079,16 @@ def mirror_path(key: str) -> Path:
 
 _R2_CLIENT = None
 _R2_LOCK = threading.Lock()
-_R2_FATAL_CODES = {"AccessDenied", "InvalidAccessKeyId", "SignatureDoesNotMatch", "NoSuchBucket"}
+_R2_FATAL_CODES = {
+    "AccessDenied",
+    "InvalidAccessKeyId",
+    "SignatureDoesNotMatch",
+    "NoSuchBucket",
+    "Unauthorized",
+    "ExpiredToken",
+    "InvalidToken",
+    "AccountProblem",
+}
 
 
 def _r2_client(cfg: dict):
@@ -1328,6 +1337,9 @@ _YTDLP_PERMANENT = (
 )
 
 
+SHORT_MAX_DURATION = 180  # YouTube allows Shorts up to 3 minutes
+
+
 def _ytdlp_metadata(video_id: str, proxy_url: str = "") -> Video:
     """Strict yt-dlp metadata fetch (fallback when no YOUTUBE_API_KEY): raises JobError
     instead of silently returning an empty Video, so a failure can be retried or deferred."""
@@ -1349,15 +1361,24 @@ def _ytdlp_metadata(video_id: str, proxy_url: str = "") -> Video:
     if not info:
         raise JobError("meta", "transient", "yt-dlp returned no data")
     duration = int(info.get("duration") or 0)
+    upload_date = str(info.get("upload_date", "") or "")
+    ts = info.get("timestamp")
+    if isinstance(ts, (int, float)) and not isinstance(ts, bool):
+        published_at = datetime.fromtimestamp(ts, tz=timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    elif re.fullmatch(r"\d{8}", upload_date):
+        published_at = f"{upload_date[:4]}-{upload_date[4:6]}-{upload_date[6:8]}T00:00:00Z"
+    else:
+        published_at = ""
     return Video(
         video_id=video_id,
         title=info.get("title", "") or "",
-        upload_date=str(info.get("upload_date", "") or ""),
+        upload_date=upload_date,
         duration=duration,
-        is_short=0 < duration <= 60,
+        is_short=0 < duration <= SHORT_MAX_DURATION,
         channel=(info.get("uploader_id") or "").lstrip("@") or info.get("channel") or "",
         channel_id=info.get("channel_id") or "",
         channel_title=info.get("channel") or "",
+        published_at=published_at,
         audio_language=info.get("language") or "",
     )
 
@@ -1574,8 +1595,21 @@ def _extract_field(summary: str, label: str) -> str:
 
 
 def _extract_topics(summary: str) -> list[str]:
-    raw = _extract_field(summary, "TOPICS")
-    return [t.strip(" #*_`") for t in re.split(r"[,;|]", raw) if t.strip(" #*_`")]
+    raw = _extract_field(summary, "TOPICS").strip(" #*_`")
+    if raw:
+        return [t.strip(" #*_`") for t in re.split(r"[,;|]", raw) if t.strip(" #*_`")]
+    m = re.search(
+        r"^[ \t*_-]*TOPICS[ \t*_]*:[ \t*_]*\r?\n((?:[ \t]*(?:[-*•]|\d+\.)[ \t]+.+\r?\n?)+)",
+        summary,
+        re.M | re.I,
+    )
+    if not m:
+        return []
+    return [
+        item
+        for line in m.group(1).splitlines()
+        if (item := re.sub(r"^[ \t]*(?:[-*•]|\d+\.)[ \t]+", "", line).strip(" #*_`"))
+    ]
 
 
 _FATAL_LLM_ERRORS = {
@@ -1868,6 +1902,8 @@ def _read_csv_input(path: Path, catalog: dict, jobs: dict, bad: list, default_pl
         pl_col = cols.get("playlists")
         for row in reader:
             tok = (row.get(id_col) or "").strip()
+            if len(tok) > 1 and tok[0] == "'" and tok[1] in _CSV_FORMULA_PREFIXES:
+                tok = tok[1:]
             if not tok:
                 continue
             m = extract_video_id(tok)
@@ -2185,6 +2221,20 @@ def _pl_names(playlists: list) -> str:
     return "|".join(p["name"] for p in playlists or [])
 
 
+_CSV_FORMULA_PREFIXES = ("=", "+", "-", "@", "\t", "\r")
+
+
+def _csv_safe(value):
+    """Prefix spreadsheet-formula-triggering text cells with a single quote."""
+    if isinstance(value, str) and value.startswith(_CSV_FORMULA_PREFIXES):
+        return "'" + value
+    return value
+
+
+def _csv_row(values) -> list:
+    return [_csv_safe(v) for v in values]
+
+
 def write_deferred_files(ledger: Ledger) -> int:
     """state/deferred.jsonl + deferred.csv — every video whose latest outcome is a
     permanent non-success, rebuilt from the ledger. The CSV has a 'Video ID' column, so
@@ -2198,10 +2248,10 @@ def write_deferred_files(ledger: Ledger) -> int:
         w.writerow(["Video ID", "Reason", "Title", "Channel", "Duration (s)", "Available Captions",
                     "Playlists", "Error", "First Seen Run", "URL"])
         for e in rows:
-            w.writerow([e["video_id"], e.get("reason", ""), e.get("title", ""), e.get("channel", ""),
-                        e.get("duration", 0), _langs(e.get("detail", {}).get("tracks")),
-                        _pl_names(e.get("playlists")), e.get("error", ""), e.get("first_seen_run", ""),
-                        e.get("url", "")])
+            w.writerow(_csv_row([e["video_id"], e.get("reason", ""), e.get("title", ""), e.get("channel", ""),
+                                 e.get("duration", 0), _langs(e.get("detail", {}).get("tracks")),
+                                 _pl_names(e.get("playlists")), e.get("error", ""), e.get("first_seen_run", ""),
+                                 e.get("url", "")]))
     os.replace(STATE_DIR / "deferred.csv.tmp", STATE_DIR / "deferred.csv")
     return len(rows)
 
@@ -2227,14 +2277,14 @@ def write_run_artifacts(run_dir: Path, summary: dict, results: list[JobResult]) 
         w.writerow(["video_id", "status", "stage", "reason", "retries", "uploaded", "r2_key", "title",
                     "channel", "duration_s", "playlists", "proxy_kb_est", "error", "url"])
         for r in results:
-            w.writerow([r.video_id, r.status, r.stage, r.reason, r.retries, r.uploaded, r.key, r.title,
-                        r.channel, r.duration, _pl_names(r.playlists), r.proxy_kb, r.error, r.url])
+            w.writerow(_csv_row([r.video_id, r.status, r.stage, r.reason, r.retries, r.uploaded, r.key, r.title,
+                                 r.channel, r.duration, _pl_names(r.playlists), r.proxy_kb, r.error, r.url]))
     with (run_dir / "failed.csv").open("w", newline="", encoding="utf-8") as f:
         w = csv.writer(f)
         w.writerow(["Video ID", "Playlists", "Stage", "Error"])
         for r in results:
             if r.status == "failed":
-                w.writerow([r.video_id, _pl_names(r.playlists), r.stage, r.error])
+                w.writerow(_csv_row([r.video_id, _pl_names(r.playlists), r.stage, r.error]))
 
 
 def _refresh_done_playlists(entry: dict, playlists: list, r2_cfg) -> bool:
