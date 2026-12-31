@@ -1,8 +1,13 @@
 # tubelens runtime artifacts
 .channel_cache/
+.zchannel_cache/
+output/
+state/
 *_top*_result.md
 *_all_result.md
 *_result.md
+*.manifest.json
+*.meta.json
 
 # Python
 __pycache__/
@@ -27,10 +32,3 @@ build/
 *.swp
 *.swo
 .DS_Store
-
-
-*.json
-*_result.md
-
-output/
-state/
